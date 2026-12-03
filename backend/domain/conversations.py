@@ -1,8 +1,7 @@
 from dataclasses import asdict
 
-from core.errors import DomainError
-from domain import context, retrieval, synthesis
-from domain.archive import REVISION_FIELDS
+from core.errors import DomainError, RetryJob
+from domain import context, corrections, retrieval, synthesis
 from domain.venues import list_venues
 
 
@@ -24,8 +23,16 @@ def require_session(conn, session_id, *, lock=False):
     return row
 
 
+def guard_no_open_correction(conn, session_id):
+    """Follow-ups submitted while a correction is open wait until it completes."""
+    open_correction = corrections.pending_correction(conn, session_id)
+    if open_correction is not None:
+        raise RetryJob("场馆更正尚未完成，追问需等更正完成后再答")
+
+
 def respond(conn, session_id, question):
     session = require_session(conn, session_id, lock=True)
+    guard_no_open_correction(conn, session_id)
     venues = list_venues(conn)
     slots, clarification = context.resolve(question, session, venues)
     if clarification is None:
@@ -52,19 +59,11 @@ def respond(conn, session_id, question):
     return {"session_id": session_id, "turn_id": turn["id"], "outcome": outcome}
 
 
-def transcript(conn, session_id):
+def transcript(conn, session_id, include_original=False):
     session = require_session(conn, session_id)
-    turns = conn.execute("""
-        SELECT * FROM conversation_turns WHERE conversation_id=%s ORDER BY id
-    """, (session_id,)).fetchall()
-    citations = conn.execute(f"""
-        SELECT citation.turn_id, citation.ordinal, {REVISION_FIELDS}
-        FROM turn_citations citation JOIN conversation_turns turn ON turn.id=citation.turn_id
-        JOIN policy_revisions revision ON revision.id=citation.revision_id
-        JOIN policy_documents document ON document.code=revision.document_code
-        WHERE turn.conversation_id=%s ORDER BY citation.turn_id,citation.ordinal
-    """, (session_id,)).fetchall()
-    grouped = {row["id"]: [] for row in turns}
-    for citation in citations:
-        grouped[citation["turn_id"]].append(citation)
-    return {"session": session, "turns": [{**turn, "citations": grouped[turn["id"]]} for turn in turns]}
+    return corrections.effective_transcript(conn, session, include_original=include_original)
+
+
+def original_transcript(conn, session_id):
+    session = require_session(conn, session_id)
+    return corrections.original_transcript(conn, session)

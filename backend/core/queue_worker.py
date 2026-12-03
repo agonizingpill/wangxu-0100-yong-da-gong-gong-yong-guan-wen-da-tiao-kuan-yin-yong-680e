@@ -6,7 +6,7 @@ import time
 from psycopg.types.json import Jsonb
 
 from core.db import transaction
-from core.errors import DomainError
+from core.errors import DomainError, RetryJob
 from core.readiness import heartbeat
 from domain.tasks import run
 
@@ -26,7 +26,7 @@ def publish_heartbeat():
 def perform_one() -> bool:
     with transaction() as conn:
         job = conn.execute(
-            "SELECT id, kind, payload FROM jobs WHERE status='queued' "
+            "SELECT id, kind, payload FROM jobs WHERE status='queued' AND not_before<=now() "
             "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED"
         ).fetchone()
         if job is None:
@@ -39,6 +39,11 @@ def perform_one() -> bool:
                     "UPDATE jobs SET status='succeeded', result=%s, completed_at=now() WHERE id=%s",
                     (result, job["id"]),
                 )
+        except RetryJob as exc:
+            conn.execute(
+                "UPDATE jobs SET not_before=now()+%s * interval '1 second' WHERE id=%s",
+                (exc.delay_seconds, job["id"]),
+            )
         except DomainError as exc:
             conn.execute(
                 "UPDATE jobs SET status='failed', error=%s, completed_at=now() WHERE id=%s",

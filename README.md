@@ -27,6 +27,15 @@
 - 文本用已匹配条款原文、条号和会话条件生成。采用小词典和抽取式模板，复杂比较、任意文件问答及近义改写对齐未纳入。引用保存到独立的条款版本外键，后续发版时不会重写旧会话。新请求针对指定业务日期使用当前档案版本，允许补录过去生效的通知。
 - 找不到有效条文或同级冲突时保留明确状态。词表、已发版本和会话序列相同，候选与答案可重现。
 
+## 场馆更正与重答
+
+接线员记错来电人说的场馆时，可对已答复的问句发起更正（澄清问句没有场馆，不能更正）：
+
+- `POST /sessions/{id}/venue-corrections` 提交 `target_turn_id` 与 `correct_venue_code`。更正受理时记录会话快照，重答目标句以及后续沿用错馆的答复；后续问句一旦自己明说了场馆，重答链在该句之前停止，明说场馆的问答原样保留。同一会话同时只允许一条进行中的更正；同内容重复提交直接返回原记录，不重复登记。
+- 每句重答都按该句**收问时已经发布**、且在会话查询日有效的条款生成（`published_at` 不晚于原问句 `created_at`），原答和原引用不删改，可通过 `GET /sessions/{id}/original` 或 `GET /sessions/{id}?include_original=true` 随时查回。
+- 更正与追问可同时提交。更正未完成期间受理的追问任务进入延迟队列，Worker 自动延后到更正完成再答；补齐前 `GET /sessions/{id}` 仍返回原答，全部补齐后更正稿一起生效，答复带 `answer_version`（`original`/`corrected`）和 `correction_id` 标记。
+- 重答逐句独立提交，中断后从第一条缺失更正稿的问句恢复，不产生重复登记；失败的更正可经 `POST /sessions/venue-corrections/{id}/retry` 重新入队。更正记录见 `GET /sessions/venue-corrections` 与 `GET /sessions/{id}/venue-corrections`。
+
 ## 运行
 
 ```bash
@@ -42,7 +51,10 @@ curl http://127.0.0.1:18399/health
 |---|---|---|
 | 核对场馆与生效档案 | `GET /venues`、`GET /venues/{code}/policies?as_of=2026-07-20`、`GET /policy-documents` | `domain/venues.py`、`archive.py` |
 | 录入版本和发布 | `POST /policy-revisions`、`GET /policy-revisions/drafts`、`POST /policy-revisions/{id}/publish` | `domain/editorial.py`、`policy_routes.py` |
-| 登记咨询与读取历史 | `POST /sessions`、`POST /sessions/{id}/messages`、`GET /sessions/{id}` | `domain/conversations.py`、`context.py`、`retrieval.py`、`synthesis.py` |
+| 登记咨询与读取历史 | `POST /sessions`、`POST /sessions/{id}/messages`、`GET /sessions/{id}`、`GET /sessions/{id}/original` | `domain/conversations.py`、`context.py`、`retrieval.py`、`synthesis.py` |
+| 场馆更正与重答 | `POST /sessions/{id}/venue-corrections`、`GET /sessions/venue-corrections`、`POST /sessions/venue-corrections/{id}/retry` | `domain/corrections.py`、`dialogue_routes.py` |
+
+集成测试位于 `backend/tests/`，需提供 `DATABASE_URL`（自动建用 `wangxu_test` 库）；无数据库环境时整组跳过：`cd backend && python -m pytest tests/`。
 
 Compose 由 API、独立 Worker、PostgreSQL 16、Redis 7 和 Nginx 网关组成。任务与引用在 PostgreSQL，Redis 提供健康心跳。配置项涵盖端口、数据库、JWT 和演示开关及密码，详见 `.env.example`。主题 `Topic` 和对象 `Audience` 在 `backend/domain/contracts.py`、两个业务 SQL 迁移、`context.py` 和 `intents.py` 对齐。发布状态和答复状态由迁移约束并分别在 `editorial.py`、`conversations.py` 使用。
 

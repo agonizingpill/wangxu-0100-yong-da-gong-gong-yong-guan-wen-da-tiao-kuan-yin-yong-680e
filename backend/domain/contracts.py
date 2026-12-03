@@ -2,7 +2,7 @@ from datetime import date
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Code = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
@@ -47,3 +47,9 @@ class SessionInput(BaseModel):
 class QuestionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: Text
+
+
+class CorrectionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_turn_id: int = Field(gt=0)
+    correct_venue_code: Code

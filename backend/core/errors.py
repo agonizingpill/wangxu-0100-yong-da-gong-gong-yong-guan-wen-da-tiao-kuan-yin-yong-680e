@@ -10,6 +10,14 @@ class DomainError(Exception):
         self.detail = detail
 
 
+class RetryJob(Exception):
+    """A job whose preconditions are not ready; it must be requeued and retried later."""
+
+    def __init__(self, detail: str, delay_seconds: float = 1.0):
+        super().__init__(detail)
+        self.detail = detail
+        self.delay_seconds = delay_seconds
+
 async def domain_error(_request: Request, exc: DomainError):
     return JSONResponse(status_code=exc.status, content={"detail": exc.detail})
 

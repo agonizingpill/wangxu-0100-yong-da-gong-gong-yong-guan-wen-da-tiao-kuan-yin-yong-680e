@@ -7,9 +7,9 @@ def same_scope_text(excerpt):
     return " ".join(normalize("NFKC", excerpt).split())
 
 
-def retrieve(conn, slots, as_of):
+def retrieve(conn, slots, as_of, cutoff=None):
     eligible = [
-        row for row in active_entries(conn, slots.venue_code, as_of)
+        row for row in active_entries(conn, slots.venue_code, as_of, cutoff)
         if row["topic"] == slots.topic and row["audience"] in {slots.audience, "general"}
     ]
     if not eligible:
